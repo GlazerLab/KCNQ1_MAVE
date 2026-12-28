@@ -16,24 +16,21 @@ library(scales)
 library(tidyverse)
 library(tidyr)
 
-# If you are on Andrew's computer:
-workingDir='~/Dropbox/Andrew-Lorena/KCNQ1 Analysis/'
-
-# If you are on Lorena's HOME computer:
-workingDir='C:/Users/marga/Dropbox/Andrew-Lorena/KCNQ1 Analysis/'
-
-# If you are on Lorena's LAB computer:
-#workingDir='c:/Users/harveml1/Dropbox/Andrew-Lorena/KCNQ1 Analysis/'
-
-# Otherwise, set the working directory as needed.
+# Working directory: the folder containing "Current scores" and "Validation".
+# Start R in the repository root or in Analysis/.
+# Override with the KCNQ1_ANALYSIS_DIR environment variable.
+workingDir <- Sys.getenv("KCNQ1_ANALYSIS_DIR")
+if (!nzchar(workingDir)) workingDir <- if (dir.exists("Analysis")) "Analysis" else "."
 
 setwd(workingDir)
+if (!dir.exists("Current scores") || !dir.exists("Validation")) {
+  stop("Run environment/setup-layout.R from the repository root first.")
+}
+dir.create("generated", showWarnings = FALSE)
+set.seed(1)
 
-# If you have already run through the pipeline through STEP 3, load in tf4
-tf4=read.csv("Current scores/KCNQ1Scores_6.1.26.csv",stringsAsFactors = FALSE)
-
-# If you have already run through the pipeline through STEP 4, load in tf5
-tf5=read.csv("Current scores/KCNQ1Scores2_6.1.26.csv",stringsAsFactors = FALSE)
+# Published annotations used by the default rebuild.
+published <- read.csv("Current scores/KCNQ1Scores_6.1.26.csv", stringsAsFactors = FALSE)
 
 ##### STEP 2: FUNCTIONS #####
 addKCNQ1Position=function(df,usePos=FALSE){
@@ -357,8 +354,8 @@ plotPredictorVsMAVE=function(predictor,pdfName,tf4d_control,tf4c){
        ylim = c(0,1),
        xlim = c(-0.5,3),
        main = paste("Function Score vs",predictor))
-  region_levels <- levels(tf4d_control$region2)   # Get the unique levels of region2
-  for (region in unique(region_colors)) {
+  region_levels <- unique(tf4d_control$region2)
+  for (region in region_levels) {
     subset_data <- tf4d[tf4d$region2 == region, ]
     plot(subset_data$function_score, subset_data[,predictor], 
          pch = '.', 
@@ -592,12 +589,16 @@ tf3g <- Reduce(
   init = tf3d
 )
 
-# Merge in gnomad, missense/nonsense/synon (NEW)
-gnomad=read.csv('Validation/KCNQ1_gnomAD_v4.1.1_forR.csv',stringsAsFactors = FALSE)
-duplicated_rows <- gnomad %>% group_by(mutation) %>% filter(n() > 1) %>% ungroup() #211 duplicated rows
-filtered_gnomad <- gnomad %>% group_by(mutation) %>% arrange(desc(AlleleFrequency)) %>%
-  slice(1) %>% ungroup()
-duplicated_rows2 <- filtered_gnomad %>% group_by(mutation) %>% filter(n() > 1) %>% ungroup() #0!
+# The v4.1.0 extract is historical. Use the published v4.1.1 annotations
+# unless a separate v4.1.1 input is supplied for a full rebuild.
+gnomadFile <- Sys.getenv("KCNQ1_GNOMAD_FILE")
+if (nzchar(gnomadFile)) {
+  gnomad <- read.csv(gnomadFile, stringsAsFactors = FALSE)
+  filtered_gnomad <- gnomad %>% group_by(mutation) %>% arrange(desc(AlleleFrequency)) %>%
+    slice(1) %>% ungroup()
+} else {
+  filtered_gnomad <- published[, c("mutation", "AlleleFrequency", "GroupMaxFAFfrequency")]
+}
 tf4=merge(tf3g,filtered_gnomad,all.x=TRUE)
 tf4$AlleleFrequency[is.na(tf4$AlleleFrequency)]=0
 tf4$GroupMaxFAFfrequency[is.na(tf4$GroupMaxFAFfrequency)]=0
@@ -703,22 +704,25 @@ names(tf4)
 tf4=tf4[,c(1:3,51,4:50)]
 
 # Add in SpliceAI scores
-#spliceai=read.csv('Validation/kcnq1_spliceai_output3.csv',header=FALSE)
-# Note: this is a big file so we moved it out of the dropbox
-spliceai=read.csv('~/Desktop/GlazerLab/Ideas/DMS/DMS KCNQ1/SpliceAI/kcnq1_spliceai_output3.csv',header=FALSE)
-spliceai=spliceai[,c(1,2,4,5,9,10,11,12,17)]
-names(spliceai)=c('chr','genomicPos','ref','alt','spliceai_accLoss','spliceai_donorLoss','spliceai_accGain','spliceai_donorGain','spliceai_merged')
-head(spliceai)
-spliceai <- spliceai %>%
-  mutate(hgvs_g = paste0("chr", chr, ":", genomicPos, ref, ">", alt))
-spliceai=spliceai[,c(10,5:9)]
-
-hist(spliceai$spliceai_merged,breaks=1000,ylim=c(0,100))
-allpossible=read.csv("Current scores/KCNQ1_Hom_function_3.13.25_allPossibleSNVs.csv")
-allpossible2=merge(allpossible,spliceai,all.x=TRUE)
-write.csv(allpossible2,"Current scores/KCNQ1_Hom_function_3.13.25_allPossibleSNVs2.csv",row.names = F)
-dim(allpossible) #6084
-dim(spliceai) #1212354
+# Note: this is a big file (1,212,354 rows) so it is not kept in the repository.
+# Place it at the path below, or point at it with KCNQ1_SPLICEAI_FILE.
+spliceaiFile=Sys.getenv('KCNQ1_SPLICEAI_FILE', unset='Validation/kcnq1_spliceai_output3.csv')
+if (nzchar(Sys.getenv("KCNQ1_SPLICEAI_FILE")) || file.exists(spliceaiFile)) {
+  spliceai=read.csv(spliceaiFile,header=FALSE)
+  spliceai=spliceai[,c(1,2,4,5,9,10,11,12,17)]
+  names(spliceai)=c('chr','genomicPos','ref','alt','spliceai_accLoss','spliceai_donorLoss','spliceai_accGain','spliceai_donorGain','spliceai_merged')
+  head(spliceai)
+  spliceai <- spliceai %>%
+    mutate(hgvs_g = paste0("chr", chr, ":", genomicPos, ref, ">", alt))
+  spliceai=spliceai[,c(10,5:9)]
+  hist(spliceai$spliceai_merged,breaks=1000,ylim=c(0,100))
+  allpossible=read.csv("Current scores/KCNQ1_Hom_function_3.13.25_allPossibleSNVs.csv")
+  allpossible2=merge(allpossible,spliceai,all.x=TRUE)
+  write.csv(allpossible2, "generated/KCNQ1_Hom_function_3.13.25_allPossibleSNVs2.csv", row.names=FALSE)
+} else {
+  allpossible2 <- read.csv("Current scores/KCNQ1_Hom_function_3.13.25_allPossibleSNVs2.csv")
+}
+stopifnot(nrow(allpossible2) == 6084L, !anyNA(allpossible2$spliceai_merged))
 dim(allpossible2) #6084
 sum(is.na(allpossible2$spliceai_merged)) #0
 sum(!is.na(allpossible2$spliceai_merged)) #6084
@@ -727,7 +731,7 @@ hist(allpossible2$spliceai_merged,breaks=1000)
 hist(allpossible2$spliceai_merged,breaks=1000,ylim=c(0,50))
 # Spot check of A344A
 # c.1032G>A, chr11:2583545G>A
-spliceai[spliceai$hgvs_g=='chr11:2583545G>A',] #spliceAI merged 0.68
+# Expected merged SpliceAI score: 0.68
 allpossible2[allpossible2$hgvs_g=='chr11:2583545G>A',]
 spliceai_SNV=allpossible2[,c(2,19:23)]
 spliceai_max <- spliceai_SNV %>%
@@ -737,8 +741,8 @@ spliceai_max <- spliceai_SNV %>%
 spliceai_max=as.data.frame(spliceai_max)
 tf4=merge(tf4,spliceai_max,all.x=TRUE)
 
-# Write out merged file
-write.csv(tf4,"Current scores/KCNQ1Scores_6.1.26.csv",row.names=FALSE)
+# Write only to the output directory, leaving both reference tables intact.
+write.csv(tf4,"generated/KCNQ1Scores_6.1.26.csv",row.names=FALSE)
 
 # Make a smaller version for DN heatmap
 tf4_dn=tf4[,c("mutation","mut_type","mut_type2","orig","pos","new","criterionTotal")]
@@ -854,7 +858,11 @@ sum(tf4$mut_type=='missense' & tf4$het_function_score,na.rm=TRUE) #11483
 ##### STEP 4: ADDING IN MERGED SCORES AND LLR tf4-->tf5 #####
 # Adding in 3 merged scores
 # These are calculated in a separate python Jupyter notebook.
-tf4=read.csv("Current scores/KCNQ1Scores_6.1.26.csv",stringsAsFactors = FALSE)
+# Use the rebuilt table after checking it against the reference.
+tf4 <- read.csv("generated/KCNQ1Scores_6.1.26.csv", stringsAsFactors = FALSE)
+if (!isTRUE(all.equal(tf4, published, tolerance = 1e-12))) {
+  stop("Step 3 differs from the published scores. Check inputs before continuing.")
+}
 mergedScores=read.csv("Current scores/combination-mave-analysis_Classifiers_All_10-10-25.csv",stringsAsFactors = FALSE)
 mergedScores2=mergedScores[,c('mutation','LR_prob','RF_prob','GNB_prob')]
 tf5=merge(tf4,mergedScores2,all.x=TRUE)
@@ -864,7 +872,7 @@ tf5b = tf5[!is.na(tf5$controlFinal) & (tf5$controlFinal=='blb' | tf5$controlFina
 tf5b$controlFinal <- factor(tf5b$controlFinal)
 bw=0.2 #bandwidth of 0.2
 posScores_func=tf5b[tf5b$controlFinal=='plp','function_score']
-posScores_func=posScores_func[!is.na(posScores_func)] #192
+posScores_func=posScores_func[!is.na(posScores_func)] # 249 before outlier filtering
 hist(posScores_func,breaks=100)
 abline(v=-0.3)
 abline(v=1.5)
@@ -872,7 +880,7 @@ abline(v=1.5)
 posScores_func=posScores_func[posScores_func > -0.3 & posScores_func < 1.5]
 negScores_func=tf5b[tf5b$controlFinal=='blb','function_score']
 hist(negScores_func,breaks=100)
-negScores_func=negScores_func[!is.na(negScores_func)] #29
+negScores_func=negScores_func[!is.na(negScores_func)] # 298
 data_func <- data.frame(
   score = c(posScores_func, negScores_func),
   type = factor(rep(c("Positive", "Negative"), c(length(posScores_func), length(negScores_func))))
@@ -884,7 +892,7 @@ ggplot(data_func, aes(x = score, fill = type, color = type)) +
   labs(title = "Histogram of Hom Func Positive and Negative Scores", x = "Scores", y = "Frequency") +
   theme_minimal()
 llr_func <- buildLLR.kernel(posScores_func,negScores_func,bw=bw,kernel="gaussian")
-# Manually edited buildLLR.kernel code to allow benign moderate at a symmetric level to path moderate
+# Evidence categories use the symmetric cutoffs defined in this script.
 pdf('Validation/LLR_HomFunction_allVariants_9.11.25.pdf')
 drawDensityLLR(c(posScores_func,negScores_func),llr_func$llr,llr_func$posDens,llr_func$negDens,posScores_func,negScores_func)
 dev.off()
@@ -916,7 +924,7 @@ tf5b = tf5[tf5$mut_type=='missense' & !is.na(tf5$controlFinal) & (tf5$controlFin
 tf5b$controlFinal <- factor(tf5b$controlFinal)
 bw=0.2 #bandwidth of 0.2
 posScores_func=tf5b[tf5b$controlFinal=='plp','function_score']
-posScores_func=posScores_func[!is.na(posScores_func)] #192
+posScores_func=posScores_func[!is.na(posScores_func)] # 204 before outlier filtering
 hist(posScores_func,breaks=100)
 abline(v=-0.3)
 abline(v=1.5)
@@ -924,7 +932,7 @@ abline(v=1.5)
 posScores_func=posScores_func[posScores_func > -0.3 & posScores_func < 1.5]
 negScores_func=tf5b[tf5b$controlFinal=='blb','function_score']
 hist(negScores_func,breaks=100)
-negScores_func=negScores_func[!is.na(negScores_func)] #29
+negScores_func=negScores_func[!is.na(negScores_func)] # 28
 data_func <- data.frame(
   score = c(posScores_func, negScores_func),
   type = factor(rep(c("Positive", "Negative"), c(length(posScores_func), length(negScores_func))))
@@ -936,7 +944,7 @@ ggplot(data_func, aes(x = score, fill = type, color = type)) +
   labs(title = "Histogram of Hom Func Positive and Negative Scores", x = "Scores", y = "Frequency") +
   theme_minimal()
 llr_func <- buildLLR.kernel(posScores_func,negScores_func,bw=bw,kernel="gaussian")
-# Manually edited buildLLR.kernel code to allow benign moderate at a symmetric level to path moderate
+# Evidence categories use the symmetric cutoffs defined in this script.
 pdf('Validation/LLR_HomFunction_missenseVariants_9.11.25.pdf')
 drawDensityLLR(c(posScores_func,negScores_func),llr_func$llr,llr_func$posDens,llr_func$negDens,posScores_func,negScores_func)
 dev.off()
@@ -991,7 +999,7 @@ tf5=merge(tf5,clusters_forMerge,all.x=TRUE)
 summary(as.factor(tf5$cluster_n6_name_FINAL))
 #DN     GOF Haploinsufficient    Normal1    Normal2    PartialLOF     NA's 
 #1411   126             847       3547        2945        1440       3087
-write.csv(tf5,"Current scores/KCNQ1Scores2_6.1.26.csv",row.names=FALSE)
+write.csv(tf5,"generated/KCNQ1Scores2_6.1.26.csv",row.names=FALSE)
 
 
 ##### STEP 5: VARIANT COUNTS #####
@@ -1784,7 +1792,7 @@ summary(as.factor(tf5_LOT$region3))
 #194            249 
 
 # Dominant Negative Variants | Het Trafficking Score | Early nonsense, Missense Cytosolic, Missense Transmembrane
-pdf("validation/DN_HetTraffickingScore_ByRegion_Cytosolic_vs_Transmembrane_9.11.25.pdf")
+pdf("Validation/DN_HetTraffickingScore_ByRegion_Cytosolic_vs_Transmembrane_9.11.25.pdf")
 ggplot(tf5_LOT, aes(x = region2b, y = het_trafficking_score, fill = region2b)) +
   geom_violin(trim = TRUE, alpha = 0.7) + # Violin plot with color mapped to region
   labs(
@@ -2484,46 +2492,38 @@ out_counts <- summarize_clusters(
 out_counts=as.data.frame(out_counts)
 write.csv(out_counts,'./Validation/Cluster_counts_by_class_10.20.25.csv',row.names=FALSE)
 
-##### STEP 28: BIOBANK ANALYSES #####
-# Read in datasets and calculate summary statistics for QTc
-lqts_biobank=data.frame(function_class=c('Loss','PartialLoss','Normal','Gain'),lqt_fraction=c(0.081,0.019,0.005,0))
-lqts_biobank$function_class <- factor(lqts_biobank$function_class,
-                                      levels = c('Loss', 'PartialLoss', 'Normal', 'Gain'))
-qtc_biobank=read.csv('./Validation/KCNQ1_Biobank_QTc_forR.csv')
-summary(as.factor(qtc_biobank$function_score))
-qtc_biobank$function_score <- factor(qtc_biobank$function_score,
-                                      levels = c('LOF', 'partialLOF', 'normal', 'GOF'))
-summary_stats_raw <- calculate_summary_stats_with_ci(qtc_biobank, "function_score", "QTc_raw")
-as.data.frame(summary_stats_raw)
-#function_score     mean       sd    n ci_lower ci_upper
-#1            LOF 456.6667 26.34266   63 450.0324 463.3010
-#2     partialLOF 438.1284 24.27737   74 432.5038 443.7530
-#3         normal 430.7942 29.37519 2760 429.6978 431.8906
-#4            GOF 432.4143 25.34958   70 426.3699 438.4587
-456.7-430.8 #25.9 ms prolongation of LOF vs normal
-
-# Plots
-pdf('./Validation/Biobank_LQT_barplot.pdf')
-ggplot(lqts_biobank, aes(x = function_class, y = lqt_fraction, fill = function_class)) +
-  geom_bar(stat = "identity") +
-  labs(title = "Barplot of LQT Fractions by Function Class",
-       x = "Function Class",
-       y = "LQT Fraction") +
-  ylim(0, 0.1) + 
-  theme_minimal() + 
-  theme(legend.position = "none")
-plot_mean_and_ci(
-  data = summary_stats_raw,
-  x_var = "function_score",
-  y_var = "mean",
-  ci_lower_var = "ci_lower",
-  ci_upper_var = "ci_upper",
-  x_label = "Function Score",
-  y_label = "Mean QTc Raw",
-  title = "QTc by Function Score (95%CI)",
-  y_limits = c(420, 470) # Optional limits
-)
-dev.off()
+##### STEP 28: RESTRICTED ANALYSIS (SKIPPED) #####
+# This function accepts data frames in memory only. No cohort data are bundled.
+plot_cohort_summary <- function(lqts_biobank, qtc_biobank) {
+  lqts_biobank$function_class <- factor(lqts_biobank$function_class,
+                                        levels = c('Loss', 'PartialLoss', 'Normal', 'Gain'))
+  qtc_biobank$function_score <- factor(qtc_biobank$function_score,
+                                        levels = c('LOF', 'partialLOF', 'normal', 'GOF'))
+  summary_stats_raw <- calculate_summary_stats_with_ci(qtc_biobank, "function_score", "QTc_raw")
+  pdf('./Validation/Biobank_LQT_barplot.pdf')
+  print(ggplot(lqts_biobank, aes(x = function_class, y = lqt_fraction, fill = function_class)) +
+    geom_bar(stat = "identity") +
+    labs(title = "Barplot of LQT Fractions by Function Class",
+         x = "Function Class",
+         y = "LQT Fraction") +
+    ylim(0, 0.1) +
+    theme_minimal() +
+    theme(legend.position = "none"))
+  print(plot_mean_and_ci(
+    data = summary_stats_raw,
+    x_var = "function_score",
+    y_var = "mean",
+    ci_lower_var = "ci_lower",
+    ci_upper_var = "ci_upper",
+    x_label = "Function Score",
+    y_label = "Mean QTc Raw",
+    title = "QTc by Function Score (95%CI)",
+    y_limits = c(420, 470) # Optional limits
+  ))
+  dev.off()
+  invisible(summary_stats_raw)
+}
+message("Skipping Step 28: participant data are excluded from this workflow.")
 
 ##### STEP 29: WALSH VUS #####
 walshVUS=tf5[tf5$mutation=='P570L'|tf5$mutation=='L282P'|tf5$mutation=='G119V'|tf5$mutation=='L353P'|tf5$mutation=='S143F'|tf5$mutation=='I514T',c('mutation','trafficking_score','function_score','peakCurrent_thisStudy','deltaV12act_thisStudy','llr_category')]
@@ -2574,81 +2574,78 @@ summary(as.factor(spliceai_medHigh$mut_type))
 #82           37
 
 ##### STEP 32: Comparison with PE-ACMG Criteria #####
-# Comparing to 34798354
-pe1=read.csv('Validation/KCNQ1 PE-ACMG Mayo.csv',stringsAsFactors = FALSE) #79
-pe2=read.csv('Validation/KCNQ1 PE-ACMG Amsterdam.csv',stringsAsFactors = FALSE) #42
-head(pe1)
-head(pe2)
-
-library(dplyr)
-
-pe_rank <- function(x) {
-  x <- trimws(x)
-  case_when(
-    x == "PS5" ~  2,
-    x == "PM7" ~  1,
-    x %in% c("VUS", "_", "", NA) ~ 0,
-    grepl("^BP", x) ~ -1,
-    grepl("^BS", x) ~ -2,
-    TRUE ~ 0
-  )
-}
-pe_merged <- bind_rows(
-  pe1 %>% mutate(source = "Mayo"),
-  pe2 %>% mutate(source = "Amsterdam")
-) %>%
-  mutate(
-    PE.Criteria.clean = ifelse(PE.Criteria == "_", "VUS", PE.Criteria),
-    pe_rank = pe_rank(PE.Criteria.clean),
-    pe_intensity = abs(pe_rank)
-  ) %>%
-  group_by(Amino.Acid.Variant) %>%
-  arrange(
-    desc(pe_intensity),  # farther from VUS wins
-    desc(pe_rank),       # if same distance, pathogenic direction wins
-    .by_group = TRUE
-  ) %>%
-  slice(1) %>%
-  ungroup() %>%
-  select(-pe_rank, -pe_intensity)
-
-dim(pe_merged) #103
-pe_merged <- as.data.frame(pe_merged)
-names(pe_merged)[2]='mutation'
-pe_merged2=merge(pe_merged,tf5[,c(1,10)],all.x=TRUE)
-
-plot_df <- pe_merged2 %>%
-  filter(!is.na(function_score), !is.na(PE.Criteria.clean)) %>%
-  mutate(
-    PE.Criteria.clean = ifelse(PE.Criteria.clean == "_", "VUS", PE.Criteria.clean),
-    
-    PE.Criteria.plot = ifelse(PE.Criteria.clean == "VUS", "none", PE.Criteria.clean),
-    PE.Criteria.plot = factor(
-      PE.Criteria.plot,
-      levels = c("PS5", "PM7", "none", "BP8")
+# Preserve the comparison for approved environments without reading cohort files.
+compare_pe_acmg <- function(pe1, pe2, tf5) {
+  pe_rank <- function(x) {
+    x <- trimws(x)
+    case_when(
+      x == "PS5" ~  2,
+      x == "PM7" ~  1,
+      x %in% c("VUS", "_", "", NA) ~ 0,
+      grepl("^BP", x) ~ -1,
+      grepl("^BS", x) ~ -2,
+      TRUE ~ 0
     )
+  }
+  pe_merged <- bind_rows(
+    pe1 %>% mutate(source = "Mayo"),
+    pe2 %>% mutate(source = "Amsterdam")
   ) %>%
-  ungroup() %>%
-  as.data.frame()
+    mutate(
+      PE.Criteria.clean = ifelse(PE.Criteria == "_", "VUS", PE.Criteria),
+      pe_rank = pe_rank(PE.Criteria.clean),
+      pe_intensity = abs(pe_rank)
+    ) %>%
+    group_by(Amino.Acid.Variant) %>%
+    arrange(
+      desc(pe_intensity),  # farther from VUS wins
+      desc(pe_rank),       # if same distance, pathogenic direction wins
+      .by_group = TRUE
+    ) %>%
+    slice(1) %>%
+    ungroup() %>%
+    select(-pe_rank, -pe_intensity)
 
-pdf('Validation/KCNQ1 PE-ACMG violin.pdf')
-ggplot(plot_df, aes(x = PE.Criteria.plot, y = function_score, fill = PE.Criteria.plot)) +
-  geom_violin(scale = "width") +
-  geom_quasirandom(fill = 1, color = "black") +
-  labs(
-    x = "Proposed PE-ACMG criterion",
-    y = "Function score",
-    title = "Proposed PE-ACMG comparison (function scores)"
-  ) +
-  theme_classic() +
-  geom_hline(yintercept = 0.25, linetype = "dashed") +
-  geom_hline(yintercept = 0.58, linetype = "dashed") +
-  geom_hline(yintercept = 1.391, linetype = "dashed")
-dev.off()
+  dim(pe_merged) #103
+  pe_merged <- as.data.frame(pe_merged)
+  names(pe_merged)[2]='mutation'
+  pe_merged2=merge(pe_merged,tf5[,c(1,10)],all.x=TRUE)
 
-pe_merged3=pe_merged2[!is.na(pe_merged2$function_score),]
-summary(as.factor(pe_merged3$PE.Criteria))
-#_ BP8 PM7 PS5 
-#6   6  19  67 
-sum(pe_merged3$PE.Criteria=='PS5' & pe_merged3$function_score<0.58) #57
-sum((pe_merged3$PE.Criteria=='PM7'|pe_merged3$PE.Criteria=='BP8'|pe_merged3$PE.Criteria=='_') & pe_merged3$function_score<0.58) #57
+  plot_df <- pe_merged2 %>%
+    filter(!is.na(function_score), !is.na(PE.Criteria.clean)) %>%
+    mutate(
+      PE.Criteria.clean = ifelse(PE.Criteria.clean == "_", "VUS", PE.Criteria.clean),
+
+      PE.Criteria.plot = ifelse(PE.Criteria.clean == "VUS", "none", PE.Criteria.clean),
+      PE.Criteria.plot = factor(
+        PE.Criteria.plot,
+        levels = c("PS5", "PM7", "none", "BP8")
+      )
+    ) %>%
+    ungroup() %>%
+    as.data.frame()
+
+  pdf('Validation/KCNQ1 PE-ACMG violin.pdf')
+  print(ggplot(plot_df, aes(x = PE.Criteria.plot, y = function_score, fill = PE.Criteria.plot)) +
+    geom_violin(scale = "width") +
+    geom_quasirandom(fill = 1, color = "black") +
+    labs(
+      x = "Proposed PE-ACMG criterion",
+      y = "Function score",
+      title = "Proposed PE-ACMG comparison (function scores)"
+    ) +
+    theme_classic() +
+    geom_hline(yintercept = 0.25, linetype = "dashed") +
+    geom_hline(yintercept = 0.58, linetype = "dashed") +
+    geom_hline(yintercept = 1.391, linetype = "dashed"))
+  dev.off()
+
+  pe_merged3=pe_merged2[!is.na(pe_merged2$function_score),]
+  summary(as.factor(pe_merged3$PE.Criteria))
+  #_ BP8 PM7 PS5
+  #6   6  19  67
+  sum(pe_merged3$PE.Criteria=='PS5' & pe_merged3$function_score<0.58) #57
+  sum((pe_merged3$PE.Criteria=='PM7'|pe_merged3$PE.Criteria=='BP8'|pe_merged3$PE.Criteria=='_') & pe_merged3$function_score<0.58) #57
+  invisible(pe_merged3)
+}
+message("Skipping Step 32: cohort files are not distributed.")

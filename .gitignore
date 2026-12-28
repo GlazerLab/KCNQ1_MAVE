@@ -1,0 +1,20 @@
+# Analysis inputs and outputs generated locally
+/Analysis/Current scores/
+/Analysis/Validation/
+/Analysis/generated/
+/Analysis/*.pdf
+/Analysis/*Freq_*.txt
+/Analysis/KCNQ1*_scores.txt
+/Analysis/KCNQ1_walshVUS.csv
+# Keep additional research data out of ordinary git add operations.
+*.[cC][sS][vV]
+*.[tT][sS][vV]
+*.xlsx
+*.rds
+*.RData
+*.zip
+*.gz
+.Rhistory
+.Rproj.user/
+.Renviron
+.DS_Store
